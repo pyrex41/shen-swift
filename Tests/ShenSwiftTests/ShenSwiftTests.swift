@@ -84,66 +84,123 @@ final class PrimitiveTests: XCTestCase {
     }
 }
 
+/// Boots one interpreter per bundled kernel.
+private func bootEveryKernel(_ body: (String, Interp) throws -> Void) throws {
+    for version in Interp.supportedKernels {
+        let interp = Interp()
+        interp.kernelVersion = version
+        try interp.boot()
+        try body(version, interp)
+    }
+}
+
 final class BootTests: XCTestCase {
     func testKernelBootsAndRunsShenLevelCode() throws {
+        try bootEveryKernel { version, interp in
+            // A kernel global established by initialise-environment.
+            XCTAssertEqual(Printer.show(try interp.evalKL("(value *version*)")), "\"\(version)\"")
+            // A kernel-defined function (reverse) works end to end.
+            XCTAssertEqual(Printer.show(try interp.evalKL("(reverse (cons 1 (cons 2 (cons 3 ()))))")),
+                           "(3 2 1)")
+        }
+    }
+
+    func testKernelSelection() {
+        XCTAssertEqual(Interp.supportedKernels, ["43.4", "43.7"])
+        XCTAssertEqual(Interp.defaultKernel, "43.7")
         let interp = Interp()
-        try interp.boot()
-        // A kernel global established by initialise-environment.
-        XCTAssertEqual(Printer.show(try interp.evalKL("(value *version*)")), "\"43.4\"")
-        // A kernel-defined function (reverse) works end to end.
-        XCTAssertEqual(Printer.show(try interp.evalKL("(reverse (cons 1 (cons 2 (cons 3 ()))))")),
-                       "(3 2 1)")
+        interp.kernelVersion = "9.9"
+        XCTAssertThrowsError(try interp.boot()) { error in
+            let message = (error as? KLError)?.message ?? ""
+            for name in ["9.9"] + Interp.supportedKernels {
+                XCTAssertTrue(message.contains(name), "\(name) missing from: \(message)")
+            }
+        }
+    }
+
+    /// Dictionaries written through one kernel path are read through the other:
+    /// `put`/`get` and `shen.dict->`/`shen.<-dict` must agree on the bucket a
+    /// key lives in (43.5 changed that rule), with the native `hash` underneath.
+    func testDictionaryPathsAgree() throws {
+        try bootEveryKernel { version, interp in
+            func shen(_ src: String) throws -> String {
+                Printer.show(try interp.evalUserString(src))
+            }
+            let keys = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
+                        "1", "\"s\"", "[a [b 1.0]]"]
+            let sliced = interp.intern("shen.dict-index").fn != nil
+            XCTAssertEqual(sliced, version != "43.4", version)
+            // 43.4's dictionary fails at size 1; `shen.dict-index` fixes that.
+            for size in sliced ? [1, 2, 5] : [2, 5] {
+                _ = try shen("(set d\(size) (shen.dict \(size)))")
+                for key in keys {
+                    let context = "\(version) size \(size) key \(key)"
+                    _ = try shen("(put \(key) p one (value d\(size)))")
+                    XCTAssertEqual(try shen("(tl (hd (shen.<-dict (value d\(size)) \(key))))"),
+                                   "one", context)
+                    _ = try shen("(shen.dict-> (value d\(size)) \(key) [[p | two]])")
+                    XCTAssertEqual(try shen("(get \(key) p (value d\(size)))"), "two", context)
+                }
+                XCTAssertEqual(try shen("(length (shen.dict-keys (value d\(size))))"),
+                               "\(keys.count)", "\(version) size \(size)")
+            }
+            // The same through the global property store.
+            _ = try shen("(put kx p seven)")
+            XCTAssertEqual(try shen("(tl (hd (shen.<-dict (value *property-vector*) kx)))"), "seven")
+            _ = try shen("(shen.dict-> (value *property-vector*) ky [[p | eight]])")
+            XCTAssertEqual(try shen("(get ky p)"), "eight")
+        }
     }
 
     /// REPL EOF follows Shen/JIT: stdin reads -1 for programs; only the REPL's
     /// own read (shen-swift.repl-read) exits.
     func testReplReadIsTheOnlyEOFExit() throws {
-        let interp = Interp()
-        try interp.boot()
-        XCTAssertNotNil(interp.intern("shen-swift.repl-read").fn)
-        XCTAssertNotNil(interp.intern("shen-swift.exit").fn)
+        try bootEveryKernel { _, interp in
+            XCTAssertNotNil(interp.intern("shen-swift.repl-read").fn)
+            XCTAssertNotNil(interp.intern("shen-swift.exit").fn)
+        }
     }
 
-    /// ShenOSKernel 43.4 behaviour the port's boot and overrides must preserve.
+    /// ShenOSKernel 43.x behaviour the port's boot and overrides must preserve.
     func testKernel43Behaviour() throws {
-        let interp = Interp()
-        try interp.boot()
-        func shen(_ src: String) throws -> String {
-            Printer.show(try interp.evalUserString(src))
+        try bootEveryKernel { _, interp in
+            func shen(_ src: String) throws -> String {
+                Printer.show(try interp.evalUserString(src))
+            }
+            // 42.0: redefining a function with arity 0 invalidates its lambda form,
+            // so `fn` sees the new definition (and calls the zero-place function).
+            _ = try shen("(define f42 X -> X)")
+            _ = try shen("(define f42 -> 5)")
+            XCTAssertEqual(try shen("(fn f42)"), "5")
+            // Property store (shen.dict) round trip, and the native hash agrees
+            // with `=` (1 / 1.0 must land in the same bucket).
+            XCTAssertEqual(try shen("(do (put k42 p 7) (get k42 p))"), "7")
+            XCTAssertEqual(try shen("(do (put 1 p one) (get 1.0 p))"), "one")
+            XCTAssertEqual(try shen("(= (hash [a \"b\" 1] 997) (hash [a \"b\" 1.0] 997))"), "true")
+            // The 42.x kernel error string for (head []) (S42 added the newline).
+            XCTAssertEqual(try shen("(trap-error (head []) (lambda E (error-to-string E)))"),
+                           "\"head expects a non-empty list\n\"")
+            // 42.1: source-form handlers ride along in macroexpand.
+            XCTAssertEqual(try shen("(macroexpand [input+ number])"),
+                           "(shen.input-h+ number (stinput))")
+            XCTAssertEqual(try shen("(char-stream? (stinput))"), "false")
+            XCTAssertEqual(try shen("(arity char-stream?)"), "1")
+            XCTAssertEqual(try shen("(arity read-unit-string)"), "1")
+            XCTAssertEqual(try shen("(arity write-string)"), "2")
         }
-        // 42.0: redefining a function with arity 0 invalidates its lambda form,
-        // so `fn` sees the new definition (and calls the zero-place function).
-        _ = try shen("(define f42 X -> X)")
-        _ = try shen("(define f42 -> 5)")
-        XCTAssertEqual(try shen("(fn f42)"), "5")
-        // Property store (shen.dict) round trip, and the native hash agrees
-        // with `=` (1 / 1.0 must land in the same bucket).
-        XCTAssertEqual(try shen("(do (put k42 p 7) (get k42 p))"), "7")
-        XCTAssertEqual(try shen("(do (put 1 p one) (get 1.0 p))"), "one")
-        XCTAssertEqual(try shen("(= (hash [a \"b\" 1] 997) (hash [a \"b\" 1.0] 997))"), "true")
-        // The 42.x kernel error string for (head []) (S42 added the newline).
-        XCTAssertEqual(try shen("(trap-error (head []) (lambda E (error-to-string E)))"),
-                       "\"head expects a non-empty list\n\"")
-        // 42.1: source-form handlers ride along in macroexpand.
-        XCTAssertEqual(try shen("(macroexpand [input+ number])"),
-                       "(shen.input-h+ number (stinput))")
-        XCTAssertEqual(try shen("(char-stream? (stinput))"), "false")
-        XCTAssertEqual(try shen("(arity char-stream?)"), "1")
-        XCTAssertEqual(try shen("(arity read-unit-string)"), "1")
-        XCTAssertEqual(try shen("(arity write-string)"), "2")
     }
 
     /// 42.1: `read` at EOF parses a final expression with no trailing newline
     /// (file streams report -1 at EOF).
     func testReadAtEOFWithoutNewline() throws {
-        let interp = Interp()
-        try interp.boot()
         let file = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("shen-swift-eof-\(UUID().uuidString).shen")
         try "(+ 1 2)".write(to: file, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: file) }
-        let v = try interp.evalUserString("(read (open \"\(file.path)\" in))")
-        XCTAssertEqual(Printer.show(v), "(+ 1 2)")
+        try bootEveryKernel { version, interp in
+            let v = try interp.evalUserString("(read (open \"\(file.path)\" in))")
+            XCTAssertEqual(Printer.show(v), "(+ 1 2)", version)
+        }
     }
 }
 
@@ -156,6 +213,37 @@ final class CLIOutputOrderingTests: XCTestCase {
             return bundle.bundleURL.deletingLastPathComponent()
         }
         return Bundle.main.bundleURL
+    }
+
+    /// `SHEN_KERNEL` selects the kernel the CLI boots; unset means the default,
+    /// and an unknown version fails with the supported list.
+    func testShenKernelEnvironmentVariable() throws {
+        let binary = productsDirectory.appendingPathComponent("shen-swift")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: binary.path),
+                          "shen-swift executable not built")
+        func run(_ kernel: String?) throws -> (Int32, String) {
+            let proc = Process()
+            proc.executableURL = binary
+            proc.arguments = ["eval", "-e", "(version)"]
+            var env = ProcessInfo.processInfo.environment
+            env["SHEN_KERNEL"] = kernel
+            proc.environment = env
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = pipe
+            try proc.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            return (proc.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+        }
+        for version in [nil] + Interp.supportedKernels.map(Optional.some) {
+            let (status, out) = try run(version)
+            XCTAssertEqual(status, 0, out)
+            XCTAssertEqual(out, "\(version ?? Interp.defaultKernel)\n")
+        }
+        let (status, out) = try run("9.9")
+        XCTAssertNotEqual(status, 0)
+        XCTAssertTrue(out.contains("supported: 43.4, 43.7"), out)
     }
 
     /// `(load FILE)` must print each toplevel form's value as the form is
