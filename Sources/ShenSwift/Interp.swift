@@ -16,6 +16,10 @@ public final class Interp {
     /// Directory containing the kernel `.kl` files (resource bundle or override).
     public var klDirectory: URL?
 
+    /// Bundled kernel version to boot (one of `supportedKernels`). When nil,
+    /// the `SHEN_KERNEL` environment variable, then `defaultKernel`, applies.
+    public var kernelVersion: String?
+
     public init() {
         var tbl: [String: Sym] = [:]
         func mk(_ n: String) -> Sym { let s = Sym(n); tbl[n] = s; return s }

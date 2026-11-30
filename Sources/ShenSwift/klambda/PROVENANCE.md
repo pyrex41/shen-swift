@@ -1,20 +1,40 @@
 # Kernel provenance
 
-These KLambda (`.kl`) sources are the community **ShenOSKernel 43.4** release. They are vendored
-**byte-for-byte** from the release tag's `klambda/` directory (all 23
-files), together with the release's `LICENSE.txt`.
+The community **ShenOSKernel** releases below are vendored **byte-for-byte**, one
+directory per version: the release's `klambda/` files (all 23) and its
+`LICENSE.txt`. `scripts/sync-kernel.sh --check` re-downloads each asset, verifies
+its SHA-256 and compares the vendored files.
 
 - **Repository:** <https://github.com/Shen-Language/shen-sources>
-- **Tag:** `shen-43.4` (tag object `40fd335893cf7caf4c3a285e122ea0de06696430`)
-- **Commit:** `f34b307b490880eedcfe1f5e5d3cc24ca3d2602e`
-- **Release asset:** `ShenOSKernel-43.4.tar.gz`
-- **Asset SHA-256:** `15e7972e6bf0cd65d37c2eba85750b8839d2dbadda41027eae0c88e5017a2756`
-- **Extracted from:** `ShenOSKernel-43.4/klambda/`
-- `(version)` → `"43.4"` (set by `shen.initialise-environment` in `init.kl`)
+- Selection: `SHEN_KERNEL=<version>` at run time; default **43.7**. `(version)`
+  reports the loaded kernel (set by `shen.initialise-environment` in `init.kl`).
+
+| Directory | Tag | Tag object | Commit | Asset `ShenOSKernel-<version>.tar.gz` SHA-256 |
+|-----------|-----|------------|--------|--------------------------------------------|
+| `43.7/` | `shen-43.7` | `4112f674b3d22a962324564b512bfcc2f9ee90ae` | `7b1d1305a4acab575cffda344c6048b14b0e37c7` | `55911dd95b719aa0eaeff8fbd926fcbbb9cfafab04dc01f6e283750b9461e487` |
+| `43.4/` | `shen-43.4` | `40fd335893cf7caf4c3a285e122ea0de06696430` | `f34b307b490880eedcfe1f5e5d3cc24ca3d2602e` | `15e7972e6bf0cd65d37c2eba85750b8839d2dbadda41027eae0c88e5017a2756` |
+
+## 43.4 to 43.7, checked against the host overrides
+
+Defun count 1126 -> 1159 (34 added, 1 removed:
+`shen.x.namespaces.import-name`). Many bodies differ only in generated variable
+names. After renaming bound variables, the defuns whose behaviour differs are:
+
+| File | Defuns | Host impact |
+|------|--------|-------------|
+| `dict.kl` | new `shen.dict-index`; `shen.<-dict`, `shen.dict->`, `shen.dict-rm` use it (43.5: different bucket choice and iteration order, size-1 dicts work) | None: no native reads or writes dictionaries. The native `hash` returns 1..Bound-1, within what `shen.dict-index` accepts. Covered by a per-kernel cross-check test. |
+| `macros.kl` | `shen.process-let`, `shen.process-assoc` expand in one pass | None: `macroexpand` is the kernel's. |
+| `extension-namespaces.kl`, `extension-programmable-pattern-matching.kl` | export/import/shadow (43.5), list patterns in custom patterns (43.6) | None: vendored, not booted. |
+| `init.kl` | `*version*` string | None. |
+| `stlib.kl` | `stlib.initialise-*` register the S43 exports; new `read-data`, `eval-data` and their helpers (43.7) | None: the port defines none of these names. |
+
+`toplevel.kl` changed only in variable names, so the `shen.read-evaluate-print`
+override and the kernel helpers it calls are the same for both kernels. `hash`
+and `pr` have the same behaviour in both. No override needs a per-kernel variant.
 
 ## Lineage choice
 
-**Adopt ShenOSKernel-43.4 wholesale.** This replaces the
+**The community ShenOSKernel is adopted wholesale.** 43.x replaces the
 refreshed S41.2 kernel (Mark Tarver's lineage, mirror `pyrex41/shen-s41.1` tag
 `s41.2-pristine-20260711`, kept below as history). This port never vendored
 Tarver's S42.0, so the upgrade also brings in the 42.0 changes (lambda-form
@@ -38,7 +58,7 @@ Structural consequences for the boot (see `Boot.swift`):
   `extension-launcher.kl`'s command surface.
 - The S41.2 `backend.kl` (`cl.*` Common-Lisp backend) is gone.
 
-## Host override audit (43.4)
+## Host override audit (43.4; still valid for 43.7, see above)
 
 43.2 changed `shen.by-hypothesis` and `shen.search-user-datatypes` (new helpers
 `shen.by-hypothesis-h`, `shen.search-user-datatypes-h`, empty-list guard); this
@@ -63,7 +83,7 @@ their kernel definitions are unchanged. Kernel and stlib.kl vendored together.
 ## Historical 42.2 per-file sha256
 
 The following manifest is retained as historical evidence from the previous
-42.2 baseline; the current files above are pinned to the 43.4 release asset.
+42.2 baseline; the current files are pinned by the release asset hashes above.
 
 ```
 9c0ef84f269a23cbdde12918f12e3619d8a186893cfc029f5e30cc7807e200e1  core.kl

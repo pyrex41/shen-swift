@@ -1,8 +1,17 @@
 import Foundation
 
 extension Interp {
-    /// The 16 runtime kernel modules of the community ShenOSKernel-43.4 release
-    /// (shen-sources tag `shen-43.4` — see klambda/PROVENANCE.md). Every file
+    /// The bundled community ShenOSKernel releases, oldest first. Each has its
+    /// own resource directory, `klambda/<version>/` (see its PROVENANCE.md).
+    /// Adding a kernel is a new directory plus one entry here and in
+    /// `scripts/sync-kernel.sh`.
+    public static let supportedKernels = ["43.4", "43.7"]
+
+    /// The kernel booted when neither `kernelVersion` nor `SHEN_KERNEL` selects
+    /// one: the newest entry of `supportedKernels`.
+    public static var defaultKernel: String { supportedKernels[supportedKernels.count - 1] }
+
+    /// The 16 runtime modules of each bundled release. Every file
     /// holds only `defun`s, so their order is not significant; all runtime
     /// state (globals, the `*property-vector*` shen.dict, the arity table, the
     /// lambda forms, the type signatures) is established afterwards by
@@ -19,11 +28,28 @@ extension Interp {
         "init",
     ]
 
-    /// Resolves the directory holding the kernel `.kl` files.
+    /// The bundled kernel version to boot: `kernelVersion` if the caller set it,
+    /// else a non-empty `SHEN_KERNEL` environment variable, else
+    /// `defaultKernel`. An unsupported version is an error.
+    func selectedKernel() throws -> String {
+        let env = ProcessInfo.processInfo.environment["SHEN_KERNEL"]
+        let version = kernelVersion
+            ?? env.flatMap { $0.isEmpty ? nil : $0 }
+            ?? Interp.defaultKernel
+        guard Interp.supportedKernels.contains(version) else {
+            throw KLError("unsupported Shen kernel \"\(version)\" (SHEN_KERNEL); supported: "
+                          + Interp.supportedKernels.joined(separator: ", "))
+        }
+        return version
+    }
+
+    /// Resolves the directory holding the kernel `.kl` files. An explicit
+    /// `klDirectory` (`--kl`) wins over the version selection.
     func resolveKLDirectory() throws -> URL {
         if let dir = klDirectory { return dir }
+        let version = try selectedKernel()
         if let url = Bundle.module.url(forResource: "klambda", withExtension: nil) {
-            return url
+            return url.appendingPathComponent(version, isDirectory: true)
         }
         throw KLError("cannot locate the bundled klambda kernel directory")
     }
@@ -58,12 +84,14 @@ extension Interp {
 
     /// Boots the full Shen kernel. Call once before evaluating user code.
     ///
-    /// ShenOSKernel 43.4 boot sequence (doc/porting.md, shen-scheme 0.51):
+    /// The kernel is `kernelVersion`, `SHEN_KERNEL` or `defaultKernel`.
+    ///
+    /// ShenOSKernel 43.x boot sequence (doc/porting.md):
     /// load every module's defuns, install the host overrides, then call
     /// `(shen.initialise)`, which builds the shen.dict property store, the
     /// arity and lambda-form tables, the macro and source-form-handler
     /// registries and the kernel's type signatures, and sets `*version*` to
-    /// "43.4". Unlike the refreshed S41.2 kernel this port used to vendor,
+    /// the loaded kernel's version. Unlike the refreshed S41.2 kernel this port used to vendor,
     /// there are no top-level forms to sequence.
     ///
     /// When `stdlib` is true, the precompiled standard library (`stlib.kl`) is
@@ -93,8 +121,8 @@ extension Interp {
         if stdlib { try loadStdlib(verbose: verbose) }
     }
 
-    /// Loads the precompiled standard library shipped with ShenOSKernel-43.4
-    /// (`klambda/stlib.kl`) on top of an already-booted kernel, then calls
+    /// Loads the precompiled standard library shipped with the kernel
+    /// (`klambda/<version>/stlib.kl`) on top of an already-booted kernel, then calls
     /// `(stlib.initialise)` to install its package information, arities,
     /// lambda forms, macros, synonyms, datatypes and types (doc/port-upgrades.md,
     /// 41.1). This replaces the S41.2-era approach of compiling Tarver's
@@ -366,6 +394,10 @@ extension Interp {
                     -l, --load <FILE>   Read and evaluate FILE.
                     -q, --quiet         Silence interactive output (*hush*).
                     -r, --repl          Launch the REPL after evaluating.
+
+        environment:
+            SHEN_KERNEL         Bundled kernel to boot: \(Interp.supportedKernels.joined(separator: ", "))
+                                (default \(Interp.defaultKernel)).
         """
     }
 

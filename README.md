@@ -4,14 +4,14 @@ A from-scratch port of the [Shen programming language](https://shenlanguage.org)
 to Swift, designed to run on macOS **and iOS**.
 
 It is a **tree-walking KLambda interpreter**: it loads the community
-**ShenOSKernel 43.4** `.kl` sources at runtime and interprets them (the release's
-`klambda/` files are vendored byte-for-byte under `Sources/ShenSwift/klambda/` —
-see its `PROVENANCE.md`). This is the kernel upstream shen-scheme 0.51 ships.
-Because nothing is compiled or code-generated on device, it runs inside the iOS
+**ShenOSKernel** `.kl` sources at runtime and interprets them: **43.7** by default,
+**43.4** with `SHEN_KERNEL=43.4` (each release's `klambda/` files are vendored
+byte-for-byte under `Sources/ShenSwift/klambda/<version>/` — see
+`Sources/ShenSwift/klambda/PROVENANCE.md`). Because nothing is compiled or code-generated on device, it runs inside the iOS
 sandbox (no JIT, no `dlopen`, no runtime `swiftc`), and supports live
 `(define ...)` at the REPL.
 
-> **Kernel note.** 43.4's `.kl` files contain only `defun`s. `boot()` loads the
+> **Kernel note.** The 43.x `.kl` files contain only `defun`s. `boot()` loads the
 > 16 runtime kernel modules (including `dict.kl`, the hash-table property store, and
 > `init.kl`), installs the host overrides, then calls `(shen.initialise)`.
 > Before 43.1 this port vendored Mark Tarver's *refreshed S41.2* kernel, a
@@ -38,7 +38,7 @@ sandbox (no JIT, no `dlopen`, no runtime `swiftc`), and supports live
 | `Primitives.swift` | The ~46 KLambda primitives + standard streams |
 | `Printer.swift` | `str` and value formatting |
 | `Boot.swift` | Kernel load + `shen.initialise`, native overrides (`pr`, `hash`), native CLI launcher, public API |
-| `klambda/` | Bundled ShenOSKernel-43.4 `.kl` sources incl. `stlib.kl` (resource) — see `klambda/PROVENANCE.md` |
+| `klambda/<version>/` | Bundled ShenOSKernel 43.7 and 43.4 `.kl` sources incl. `stlib.kl` (resource) — see `klambda/PROVENANCE.md` |
 
 ### Key design points
 
@@ -50,7 +50,7 @@ sandbox (no JIT, no `dlopen`, no runtime `swiftc`), and supports live
 - **Native overrides.** Only `pr` (`*hush*` gates stdout only) and `hash` (a
   structural host hash consistent with `=`, which keeps the 42.x shen.dict
   property store fast). `fn`, `get`/`put`, `arity` and the lambda table are the
-  kernel's own 43.4 code.
+  kernel's own code.
 - **Deep recursion.** The CLI runs the interpreter on a 512 MB-stack thread so
   non-tail user recursion (e.g. the recursive arm of `append`) does not overflow.
 
@@ -68,10 +68,32 @@ directory), `--shaken <kernel.kl> <user.kl>` (Yggdrasil stage-2 mode: boot a
 minimal shaken slice and run the user program to completion instead of loading
 the full kernel + launcher — see *Yggdrasil* below).
 
+## Choosing the kernel
+
+```sh
+shen-swift eval -e "(version)"                     # -> 43.7
+SHEN_KERNEL=43.4 shen-swift eval -e "(version)"    # -> 43.4
+```
+
+The supported versions are 43.7 (default) and 43.4; any other value is a boot
+error that lists them. Library callers can set `Interp.kernelVersion` before
+`boot()`, which takes precedence over the environment. `--kl <dir>` loads that
+directory instead. `--shaken` ignores the selection: the slice is the kernel.
+
+To add the next kernel:
+
+1. Add its `<version> <asset sha256>` line to `PINS` in `scripts/sync-kernel.sh`
+   and run `scripts/sync-kernel.sh <version>`.
+2. Append the version to `Interp.supportedKernels` (`Boot.swift`); the last entry
+   is the default.
+3. Diff its `klambda/` against the previous release, check the changed defuns
+   against the host overrides, and record the result in `klambda/PROVENANCE.md`.
+4. Run `swift test` and the release's `tests/runme.shen` for every version.
+
 ## Standard library
 
-ShenOSKernel 43.4 ships the core standard library precompiled as
-`klambda/stlib.kl`. Pass `--stdlib` (CLI) or `boot(stdlib: true)` (library) to
+ShenOSKernel ships the core standard library precompiled as
+`klambda/<version>/stlib.kl`. Pass `--stdlib` (CLI) or `boot(stdlib: true)` (library) to
 load it and call `(stlib.initialise)`; then `filter`, `mapc`, `take`, `drop`,
 `sort`, the `string`/`maths`/`tuple`/`symbol` packages, etc. are available:
 
@@ -105,7 +127,7 @@ shen-go / shen-rust / shen-julia / ShenScript:
 shen-swift                      # interactive REPL
 shen-swift eval -e "(+ 1 2)"    # evaluate an expression -> 3
 shen-swift script prog.shen     # run a .shen program
-shen-swift --version            # 43.4 (port ("Swift" "0.1.0") ...)
+shen-swift --version            # 43.7 (port ("Swift" "0.1.0") ...)
 ```
 
 `-q` sets `*hush*`. `eval -e` prints its results through `pr`, so `-q`
@@ -115,16 +137,19 @@ shakes/loads under `-q` behave like shen-go/shen-julia.
 
 ## Status
 
-- Boots **ShenOSKernel 43.4** (16 runtime kernel modules + `shen.initialise`) and runs
-  an interactive REPL. `(version)` reports `"43.4"`.
+- Boots **ShenOSKernel 43.7** or **43.4** (16 runtime kernel modules +
+  `shen.initialise`) and runs an interactive REPL. `(version)` reports the
+  selected kernel.
 - The Swift test target covers kernel boot, public stream callables, 42.x
   compatibility checks, and `read` at EOF without a trailing newline.
-- The canonical 43.4 kernel suite is hosted by the upstream Shen reference
-  ports; Swift validation covers boot, public stream callables, and focused
-  kernel behavior in `Tests/ShenSwiftTests`.
-- **Standard library** from 43.4's precompiled `stlib.kl` under `--stdlib`.
+- `Tests/ShenSwiftTests` covers boot, public stream callables, dictionary access
+  and focused kernel behavior on every bundled kernel. Each release's own suite
+  runs from its `tests/` directory with
+  `SHEN_KERNEL=<version> shen-swift --stdlib script runme.shen` (the archive is
+  not vendored).
+- **Standard library** from the selected kernel's precompiled `stlib.kl` under `--stdlib`.
 - **Yggdrasil** `--shaken` mode calls the slice's `shen.initialise` when it has
-  one; slices must be shaken from the matching 43.4 kernel.
+  one; a slice carries its own kernel, shaken from 43.7 or 43.4.
 - Phase 2 (planned): iOS SwiftUI app target; optional AOT compiler for hot
   paths; native dict overrides per the Shen port performance notes.
 
