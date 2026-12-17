@@ -1,7 +1,7 @@
 import Foundation
 
 extension Interp {
-    /// The bundled community ShenOSKernel releases, oldest first. Each has its
+    /// The bundled community ShenOSKernel releases, default last. Each has its
     /// own resource directory, `klambda/<version>/` (see its PROVENANCE.md).
     /// Adding a kernel is a new directory plus one entry here and in
     /// `scripts/sync-kernel.sh`.

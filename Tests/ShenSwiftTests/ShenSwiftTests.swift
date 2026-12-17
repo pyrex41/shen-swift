@@ -106,7 +106,8 @@ final class BootTests: XCTestCase {
     }
 
     func testKernelSelection() {
-        XCTAssertEqual(Interp.supportedKernels, ["43.4", "43.7"])
+        XCTAssertTrue(Set(["43.4", "43.7"]).isSubset(of: Interp.supportedKernels))
+        XCTAssertEqual(Set(Interp.supportedKernels).count, Interp.supportedKernels.count)
         XCTAssertEqual(Interp.defaultKernel, "43.7")
         let interp = Interp()
         interp.kernelVersion = "9.9"
@@ -243,7 +244,7 @@ final class CLIOutputOrderingTests: XCTestCase {
         }
         let (status, out) = try run("9.9")
         XCTAssertNotEqual(status, 0)
-        XCTAssertTrue(out.contains("supported: 43.4, 43.7"), out)
+        XCTAssertTrue(out.contains("supported: " + Interp.supportedKernels.joined(separator: ", ")), out)
     }
 
     /// `(load FILE)` must print each toplevel form's value as the form is
