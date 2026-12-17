@@ -22,5 +22,5 @@ shutil.copy2(src / "LICENSE.txt", dest)
 boot = "Sources/ShenSwift/Boot.swift"
 anchor = 'public static let supportedKernels = ['
 edit(boot, anchor, anchor + f'"{v}", ')
-end = '43.7 55911dd95b719aa0eaeff8fbd926fcbbb9cfafab04dc01f6e283750b9461e487"'
-edit("scripts/sync-kernel.sh", end, end[:-1] + f'\n{v} {sha}"')
+anchor = 'PINS="'
+edit("scripts/sync-kernel.sh", anchor, anchor + f'{v} {sha}\n')
