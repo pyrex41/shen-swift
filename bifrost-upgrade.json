@@ -1,11 +1,5 @@
 {
   "baseline": "43.7",
-  "digest": "55911dd95b719aa0eaeff8fbd926fcbbb9cfafab04dc01f6e283750b9461e487",
-  "stage": [
-    "python3",
-    "-B",
-    "port/bifrost/stage.py"
-  ],
   "build": [
     "swift",
     "build",
@@ -16,13 +10,21 @@
     "python3",
     "port/bifrost/suite.py"
   ],
+  "digest": "55911dd95b719aa0eaeff8fbd926fcbbb9cfafab04dc01f6e283750b9461e487",
+  "paths": [
+    "Sources/ShenSwift/klambda",
+    "Sources/ShenSwift/Boot.swift",
+    "scripts/sync-kernel.sh",
+    "bifrost-upgrade.json"
+  ],
   "probe": [
     ".build/release/shen-swift",
     "script"
   ],
-  "paths": [
-    "Sources/ShenSwift/klambda",
-    "Sources/ShenSwift/Boot.swift",
-    "scripts/sync-kernel.sh"
+  "rolling": true,
+  "stage": [
+    "python3",
+    "-B",
+    "port/bifrost/stage.py"
   ]
 }
