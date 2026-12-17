@@ -8,14 +8,16 @@
   ],
   "build": [
     "swift",
-    "build"
+    "build",
+    "-c",
+    "release"
   ],
   "certify": [
-    "swift",
-    "test"
+    "python3",
+    "port/bifrost/suite.py"
   ],
   "probe": [
-    ".build/debug/shen-swift",
+    ".build/release/shen-swift",
     "script"
   ],
   "paths": [
